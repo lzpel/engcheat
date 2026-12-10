@@ -1,4 +1,5 @@
 generate:
-	cargo run -- --data ../data --out ../out/paper.pdf
+	uv run main.py
+	typst compile paper.typ ../out/paper.pdf
 %:
 	@echo "No target $*"
