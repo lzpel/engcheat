@@ -1,9 +1,10 @@
-"""data/*/out.json から 1ディレクトリ1ページ(B5)の Typst ソース paper.typ を生成する。
+"""data/*/out.json から 1ディレクトリ1ページ(JIS B6)の Typst ソース paper.typ を生成する。
 
 out.json の構造: セクション > 文ペア > [英語, 日本語]
   セクション0: 記事本文(先頭はタイトル)
   セクション1以降: 例文・ディスカッション等
-各ページは文字サイズを二分探索で調整し、必ず1ページに収める。
+各ページは文字サイズを二分探索で調整し、必ず1ページに収める。前後に表紙・裏表紙を付ける。
+SECTION_LABELS で # から始まるラベルのセクションは出力しない。
 """
 
 import json
@@ -13,7 +14,12 @@ HERE = Path(__file__).resolve().parent
 DATA = HERE.parent / "data"
 OUT = HERE / "paper.typ"
 
-SECTION_LABELS = ["", "Key Sentences", "Discussion", "Discussion"]
+SECTION_LABELS = ["", "Key Sentences", "#Discussion", "#Discussion"]
+
+
+def skipped(i: int) -> bool:
+    """ラベルが # で始まるセクションは出力しない"""
+    return i < len(SECTION_LABELS) and SECTION_LABELS[i].startswith("#")
 
 
 def s(text: str) -> str:
@@ -38,7 +44,7 @@ def s(text: str) -> str:
 
 
 PREAMBLE = r"""
-#set page(paper: "iso-b5", margin: (x: 12mm, top: 11mm, bottom: 11mm))
+#set page(paper: "jis-b6", margin: (x: 5mm, y: 5mm))
 #set text(font: ("Noto Sans JP", "Yu Gothic"), lang: "en")
 #set par(justify: false)
 
@@ -85,23 +91,67 @@ PREAMBLE = r"""
 """
 
 
+def fmt_date(d: Path) -> str:
+    """ディレクトリ名 YYYYMMDD_title から YYYY/MM/DD を作る"""
+    date = d.name.split("_", 1)[0]
+    return f"{date[:4]}/{date[4:6]}/{date[6:]}"
+
+
+def article(n: int, d: Path) -> str:
+    """1記事分(1ページ)の Typst ソース"""
+    data: list[list[list[str]]] = json.loads((d / "out.json").read_text(encoding="utf-8"))
+    secs = ", ".join(
+        "(" + "".join(f"({s(en)}, {s(ja)}), " for en, ja in sec) + ")"
+        for i, sec in enumerate(data)
+        if not skipped(i)  # ラベルが # で始まるセクションは除く
+    )
+    header = f"{fmt_date(d)} #{n:03d}"
+    return f"#fit({s(header)}, ({secs},))"
+
+
+def cover(front_true_back_false: bool, dirs: list[Path]) -> str:
+    """表紙(True)または裏表紙(False)の Typst ソース。#page なので前後の改ページは不要"""
+    if front_true_back_false:
+        period = f"{fmt_date(dirs[0])} – {fmt_date(dirs[-1])}" if dirs else ""
+        count = f"{len(dirs)} articles"
+        return rf"""
+#page(margin: 10mm)[
+  #set align(center)
+  #v(1fr)
+  #text(size: 30pt, weight: "bold")[engcheat]
+  #v(0.6em)
+  #line(length: 40%, stroke: 0.6pt + luma(120))
+  #v(0.6em)
+  #text(size: 11pt, fill: luma(60))[English News with Japanese Translation]
+
+  #text(size: 10pt, fill: luma(60))[英日対訳ニュース集]
+  #v(2fr)
+  #text(size: 9pt, fill: luma(90))[#{s(period)}]
+
+  #text(size: 9pt, fill: luma(90))[#{s(count)}]
+]
+"""
+    return r"""
+#page(margin: 10mm)[
+  #set align(center)
+  #v(1fr)
+  #text(size: 9pt, fill: luma(120))[engcheat]
+]
+"""
+
+
 def main() -> None:
     dirs = sorted(d for d in DATA.iterdir() if (d / "out.json").is_file())
-    lines = ["#let labels = (" + ", ".join(s(l) for l in SECTION_LABELS) + ",)", PREAMBLE]
+    labels = [l for i, l in enumerate(SECTION_LABELS) if not skipped(i)]
+    lines = ["#let labels = (" + ", ".join(s(l) for l in labels) + ",)", PREAMBLE]
+    lines.append(cover(True, dirs))
     for n, d in enumerate(dirs):
-        article = json.loads((d / "out.json").read_text(encoding="utf-8"))
-        date = d.name.split("_", 1)[0]
-        if len(date) == 8 and date.isdigit():
-            date = f"{date[:4]}/{date[4:6]}/{date[6:]}"
-        secs = ", ".join(
-            "(" + "".join(f"({s(en)}, {s(ja)}), " for en, ja in sec) + ")"
-            for sec in article
-        )
         if n > 0:
             lines.append("#pagebreak()")
-        lines.append(f"#fit({s(date)}, ({secs},))")
+        lines.append(article(n, d))
+    lines.append(cover(False, dirs))
     OUT.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"{len(dirs)} pages -> {OUT}")
+    print(f"{len(dirs)} articles + 2 covers -> {OUT}")
 
 
 if __name__ == "__main__":
